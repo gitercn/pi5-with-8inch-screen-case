@@ -43,9 +43,11 @@ for x, y in SCREWS:
     full.append((cq.Workplane("XY", origin=(x, y, TOP_Z)).circle(2.5).extrude(.8), DARK))
 exploded = scr + [(p.translate((0, 0, -45 if n.startswith("front") else 45)), c) for n, p, c in frame]
 bare = [(p, c) for n, p, c in frame]
-feet = [(cq.Workplane(obj=foot.val().moved(cq.Plane(origin=(x - FT / 2, 0, 0), xDir=(0, 1, 0), normal=(1, 0, 0)).location)), ALU)
+feet = [(cq.Workplane(obj=build_foot(x < 0).val().moved(cq.Plane(origin=(x - FT / 2, 0, 0), xDir=(0, 1, 0), normal=(1, 0, 0)).location)), ALU)
         for x in (-SPAN / 2, SPAN / 2)]
-feet += [(cq.Workplane("YZ", origin=(-50, 0, 0)).center(h, v).circle(2).extrude(100), (.4, .4, .42)) for h, v in RODS]
+feet += [(cq.Workplane("YZ", origin=(-POST_L / 2, 0, 0)).center(h, v).polygon(6, 8.1).extrude(POST_L), (.85, .7, .3)) for h, v in RODS]
+feet += [(cq.Workplane("YZ", origin=(x, 0, 0)).center(h, v).circle(3.8).extrude(2.2), DARK)
+         for h, v in RODS for x in (POST_L / 2 + FT - CB_H, -POST_L / 2 - FT + CB_H - 2.2)]
 
 
 def seated(portrait):
@@ -58,7 +60,7 @@ def seated(portrait):
     return r
 
 
-scenes = [(full, (.6, .1, 1), (0, 1, 0)), (exploded, (.8, .45, .6), (0, 1, 0)), (bare, (.35, -.3, 1), (0, 1, 0)),
+scenes = [(full, (.6, .1, 1), (0, 1, 0)), (exploded, (.8, .45, .6), (0, 1, 0)), (feet, (-.9, -1, .8), (0, 0, 1)),
           (seated(False), (-.6, -1, .4), (0, 0, 1)), (seated(True), (-.6, -1, .4), (0, 0, 1)), (seated(True), (.8, 1, .5), (0, 0, 1))]
 win = vtk.vtkRenderWindow(); win.SetOffScreenRendering(1); win.SetMultiSamples(8); win.SetSize(1800, 1200)
 for i, (items, d, up) in enumerate(scenes):

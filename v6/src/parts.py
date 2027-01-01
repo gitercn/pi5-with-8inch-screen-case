@@ -21,15 +21,17 @@ POSTS = [(78.0, 35.0), (136.0, 35.0), (78.0, 84.0)]   # 第 4 孔 (136,84) 上�
 BAY_X, BAY_Y0, BAY_Y1 = 141.5, 47.0, 76.0             # SD 卡 / 电源键缺口
 
 # ---- 铝支脚 (CNC) ----
-FT = 8.0             # 板厚
+FT = 6.0             # 板厚 (减薄以缩短加工时间)
 TILT = 15.0
 BASE = 84.0          # 着地长度, 斜放在 80x80 内; 再长则装夹面占比低于 40%
 SLOT = 13.2          # 槽宽: 前框正面到屏背凸台 12.0 + 两侧软垫
 LIP_H, BACK_H, LIP_T = 5.0, 17.0, 5.0
 PH, PV = 7.0, 15.0
 ROD_D = 4.4          # M4 过孔
+CB_D, CB_H = 8.8, 2.8  # 外侧沉孔, 容纳 M4 半圆头 (ISO 7380, 头径 7.6 厚 2.2)
+POST_L = 70.0        # 两脚之间的 M4 双通六角铜柱, 对边 7
 RODS = [(12.0, 6.0), (36.0, 14.0), (76.0, 8.0)]
-SPAN = 78.0          # 两脚中心距
+SPAN = POST_L + FT   # 两脚中心距
 PAD = 1.0            # 槽内软垫
 
 
@@ -54,10 +56,12 @@ SEAT_N = 0.5 - FRONT_Z               # 支脚槽前壁到玻璃正面
 # 接缝中心 (上边从左往右; 下边由旋转 180 度得到)
 F_X, F_Y = (73.5, 120.5), (19.6, 99.4)       # 前层
 B_X, B_Y = (27.5, 86.5, 166.5), (59.5,)      # 后层
-# 螺丝: 避开支脚 (x 54-62, 132-140) 和上边的 HDMI / USB-C 插头 (x 93.8-134.5)
-SX = (SC, 22.0, 37.0, 69.0, 78.5, 90.3, 145.0, 158.0, 172.0, GW - SC)
+# 螺丝: 避开支脚 (x 54-62, 132-140); 上边插头下方可以放, 扁头顶面 z 10.6 低于插头 10.95
+SX = (22.0, 37.0, 69.0, 78.5, 90.3, 104.0, 115.0, 126.0, 145.0, 158.0, 172.0)
 SY = (10.0, 31.0, 50.0, 69.0, 88.0, 109.0)
-SCREWS = ([(x, GH - SC) for x in SX] + [(GW - x, SC) for x in SX]
+C0 = -2.25           # 四角螺丝沿对角线内移, 到内外圆角的壁厚都约 2 mm
+SCREWS = ([(x, y) for x in (C0, GW - C0) for y in (C0, GH - C0)]
+          + [(x, GH - SC) for x in SX] + [(GW - x, SC) for x in SX]
           + [(x, y) for x in (SC, GW - SC) for y in SY])
 
 
@@ -153,13 +157,16 @@ def q(n, t):
     return (PH + n * math.cos(a) + t * math.sin(a), PV - n * math.sin(a) + t * math.cos(a))
 
 
-def build_foot():
+def build_foot(left=False):
+    """沉孔在外侧; 从屏正面看, 默认为右脚, left=True 为左脚 (互为镜像)"""
     back = q(SLOT + 6, BACK_H)
     pts = [(0, 0), (BASE, 0), (BASE, 12), (BASE - 10, back[1]), back, q(SLOT, BACK_H), q(SLOT, 0), q(0, 0), q(0, LIP_H), q(-LIP_T, LIP_H), (0, 8)]
     s = cq.Workplane("XY").polyline(pts).close().extrude(FT)
     for p in (q(SLOT, 0), q(0, 0)):                     # 内角留刀具圆角
-        s = s.edges(cq.selectors.NearestToPointSelector((p[0], p[1], FT / 2))).fillet(1.6)
-    return s.cut(cq.Workplane("XY").pushPoints(RODS).circle(ROD_D / 2).extrude(FT))
+        s = s.edges(cq.selectors.NearestToPointSelector((p[0], p[1], FT / 2))).fillet(2.1)
+    s = s.cut(cq.Workplane("XY").pushPoints(RODS).circle(ROD_D / 2).extrude(FT))
+    s = s.cut(cq.Workplane("XY", origin=(0, 0, FT - CB_H)).pushPoints(RODS).circle(CB_D / 2).extrude(CB_H))
+    return s.mirror("XY", (0, 0, FT / 2)) if left else s
 
 
 def flat_foot(foot):
@@ -167,7 +174,7 @@ def flat_foot(foot):
     def ext(a):
         b = foot.rotate((0, 0, 0), (0, 0, 1), a).val().BoundingBox(0.01)
         return b.xlen * b.ylen if max(b.xlen, b.ylen) <= 79.7 else 1e9
-    a = min((x / 2 for x in range(-120, 1)), key=ext)
+    a = min((x / 2 for x in range(-120, 121)), key=ext)
     f = foot.rotate((0, 0, 0), (0, 0, 1), a)
     b = f.val().BoundingBox()
     return f.translate((-b.xmin, -b.ymin, 0))
@@ -176,7 +183,8 @@ def flat_foot(foot):
 if __name__ == "__main__":
     out = Path(__file__).resolve().parent.parent / "output"
     out.mkdir(exist_ok=True)
-    items = [("pi-cover-3dprint", build_cover(), 1.01), ("foot-cnc-x2", flat_foot(build_foot()), 2.7)]
+    items = [("pi-cover-3dprint", build_cover(), 1.01), ("foot-R-x1", flat_foot(build_foot()), 2.7),
+             ("foot-L-x1", flat_foot(clamp_down(build_foot(True))), 2.7)]
     items += [(f"{n}-x2", lay(n, p), 2.7) for n, p in build_frame().items()]
     for name, s, rho in items:
         cq.exporters.export(s, str(out / f"{name}.step"))

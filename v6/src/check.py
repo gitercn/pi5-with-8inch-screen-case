@@ -40,7 +40,7 @@ def seat(w, port):
     w = w.rotate((0,0,0),(0,0,1),-90).translate((-GH/2,GW,0)) if port else w.translate((-GW/2,0,0))
     return cq.Workplane(obj=w.val().moved(pl.location))
 # foot plane (h,v) -> world (y,z), extruded along x
-def place(xc): return cq.Workplane(obj=foot.val().moved(cq.Plane(origin=(xc-FT/2,0,0),xDir=(0,1,0),normal=(1,0,0)).location))
+def place(xc): return cq.Workplane(obj=(build_foot(True) if xc<0 else foot).val().moved(cq.Plane(origin=(xc-FT/2,0,0),xDir=(0,1,0),normal=(1,0,0)).location))
 glass = box(0,GW,0,GH,Z,1.1).edges("|Z").fillet(2.0)
 # 前层从正面套上: 障碍物向后延伸; 后层从背面盖上: 障碍物向前延伸
 def sweep(front):
@@ -89,7 +89,24 @@ while True:
     if not new: break
     seen|=new
 bad += len(seen)!=16; print('ring connected:', len(seen),'of 16')
+# 每件两端到最近螺丝的悬空长度, 以及相邻螺丝的最大间距
+for n,f in zip(names,frames):
+    b=f.val().BoundingBox()
+    for ax,lo,hi,on in ((0,b.xmin,b.xmax,lambda p: min(abs(p[1]-SC),abs(p[1]-GH+SC))<1.5 and b.ymin<p[1]<b.ymax),
+                        (1,b.ymin,b.ymax,lambda p: min(abs(p[0]-SC),abs(p[0]-GW+SC))<1.5 and b.xmin<p[0]<b.xmax)):
+        if hi-lo<30: continue
+        t=sorted({p[ax] for p in SCREWS if on(p) and lo<p[ax]<hi})
+        end=max(t[0]-lo,hi-t[-1]); mid=max([v-u for u,v in zip(t,t[1:])]+[0]); bad+= end>13 or mid>35
+        if "'" not in n: print(f"  {n} {'xy'[ax]}: overhang {end:.1f}, max pitch {mid:.1f}")
 feet = [place(-SPAN/2), place(SPAN/2)]
+# 支架: 铜柱和螺丝头
+posts = [cq.Workplane("YZ",origin=(-POST_L/2,0,0)).center(h,v).polygon(6,8.1).extrude(POST_L) for h,v in RODS]
+bad += CB_H<2.2+0.3
+print('foot: wall under head',round(FT-CB_H,2),'head below surface',round(CB_H-2.2,2),'post bottom above table',round(min(v for _,v in RODS)-4.05,2))
+for o in (False,True):
+    for k,p in enumerate(posts):
+        test(p, f'post{k}/panel', seat(panel,o)); test(p, f'post{k}/cover', seat(cover,o))
+        for n,fr in zip(names,frames): test(p, f'post{k}/{n}', seat(fr,o))
 for o in (False, True):
     for i,f in enumerate(feet):
         test(f, f"{'portrait' if o else 'landscape'} panel/foot{i}", seat(panel,o)); test(f, f"  cover/foot{i}", seat(cover,o))
@@ -100,14 +117,28 @@ for n,H in (('landscape',GH),('portrait',GW)):
     cg, top, M = q(6,H/2+4)[0], q(0,H-4), (0.4+sum(f.val().Volume() for f in frames)*2.7e-6)*9.81   # 假设屏+Pi+罩 0.40 kg, 另加外框
     arm = top[1]*math.cos(a)-(BASE-top[0])*math.sin(a)
     print(f"{n}: CG h={cg:.0f}/{BASE:.0f}, tip push at top = {(M*(BASE-cg)+mf*(BASE-cf))/arm:.1f} N")
-c = trimesh.load(OUT/'pi-cover-3dprint.stl'); f = cq.importers.importStep(str(OUT/'foot-cnc-x2.step')); b=f.val().BoundingBox()
-lim = [max(c.extents)<=100, c.volume/1000<=70, c.is_watertight, c.body_count==1, b.xlen<=80, b.ylen<=80, abs(b.zlen-8)<1e-6]
+c = trimesh.load(OUT/'pi-cover-3dprint.stl'); f = cq.importers.importStep(str(OUT/'foot-R-x1.step')); b=f.val().BoundingBox()
+lim = [max(c.extents)<=100, c.volume/1000<=70, c.is_watertight, c.body_count==1, b.xlen<=80, b.ylen<=80, abs(b.zlen-FT)<1e-6]
 lim.append(clamp_ratio(f)>=0.4)
+fl=cq.importers.importStep(str(OUT/'foot-L-x1.step')); lim+=[clamp_ratio(fl)>=0.4, max(fl.val().BoundingBox().xlen,fl.val().BoundingBox().ylen)<=80, fl.solids().size()==1]
+def min_wall(part):
+    """每个圆孔到其他竖直面的最小距离"""
+    fs=[x for x in part.val().Faces() if x.geomType()!='PLANE' or abs(x.normalAt().z)<.01]; m=99
+    for h in fs:
+        b=h.BoundingBox()
+        if h.geomType()!='CYLINDER' or min(abs(b.xlen-d)+abs(b.ylen-d) for d in (TAP_D,SCREW_D,ROD_D,CB_D))>.02: continue
+        hc=h.Center()
+        for o in fs:
+            oc=o.Center()
+            if o is h or abs(oc.x-hc.x)+abs(oc.y-hc.y)<1e-3: continue
+            m=min(m,h.distance(o))
+    return m
+print('foot L/R clamp',round(clamp_ratio(fl),3),round(clamp_ratio(f),3),'min hole wall',round(min_wall(f),2),round(min_wall(fl),2)); lim+=[min_wall(f)>=1.5,min_wall(fl)>=1.5]
 for n in P:
     w=cq.importers.importStep(str(OUT/f'{n}-x2.step')); fb=w.val().BoundingBox(); r=clamp_ratio(w)
     slant=[x for x in w.faces().vals() if x.geomType()=='PLANE' and 0.01<abs(x.normalAt().z)<0.99]
-    lim+=[fb.xlen<=80.001, fb.ylen<=80.001, 2<=fb.zlen<=8.001, w.solids().size()==1, not slant, r>=0.4]
-    print(f'{n:15} {fb.xlen:.1f} x {fb.ylen:.1f} x {fb.zlen:.1f}  clamp {r:.0%}  {w.val().Volume()*2.7e-3:.0f} g')
+    lim+=[fb.xlen<=80.001, fb.ylen<=80.001, 2<=fb.zlen<=8.001, w.solids().size()==1, not slant, r>=0.4, min_wall(w)>=1.45]
+    print(f'{n:15} {fb.xlen:.1f} x {fb.ylen:.1f} x {fb.zlen:.1f}  clamp {r:.0%}  {w.val().Volume()*2.7e-3:.0f} g  hole wall {min_wall(w):.2f}')
 bb=cq.Workplane(obj=cq.Compound.makeCompound([f.val() for f in frames])).val().BoundingBox(); print('frame',round(bb.xlen,1),round(bb.ylen,1),round(bb.zlen,1),'mass g',round(sum(f.val().Volume() for f in frames)*2.7e-3))
 # 外框比玻璃: 正面高出 -FRONT_Z, 侧面宽出 FG+FW; 0 = 侧边朝下, 90 = 正面朝下 (二维截面, 刚体)
 C=0.2
